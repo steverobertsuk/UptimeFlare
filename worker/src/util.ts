@@ -1,5 +1,7 @@
-import { MonitorTarget, WebhookConfig } from '../../types/config'
+import { MonitorTarget } from '../../types/config'
 import { maintenances, workerConfig } from '../../uptime.config'
+import { parseNotificationRoutes, selectNotificationWebhooks } from './notification-routes'
+import { webhookNotify } from './webhook'
 
 async function getWorkerLocation() {
   const res = await fetch('https://cloudflare.com/cdn-cgi/trace')
@@ -67,92 +69,14 @@ function formatStatusChangeNotification(
   }
 }
 
-function templateWebhookPlayload(payload: any, message: string) {
-  for (const key in payload) {
-    if (Object.prototype.hasOwnProperty.call(payload, key)) {
-      if (payload[key] === '$MSG') {
-        payload[key] = message
-      } else if (typeof payload[key] === 'object' && payload[key] !== null) {
-        templateWebhookPlayload(payload[key], message)
-      }
-    }
-  }
-}
-
-async function webhookNotify(webhook: WebhookConfig, message: string) {
-  if (Array.isArray(webhook)) {
-    for (const w of webhook) {
-      await webhookNotify(w, message)
-    }
-    return
-  }
-
-  console.log(
-    'Sending webhook notification: ' + JSON.stringify(message) + ' to webhook ' + webhook.url
-  )
-  try {
-    let url = webhook.url
-    let method = webhook.method
-    let headers = new Headers(webhook.headers as any)
-    let payloadTemplated: { [key: string]: string | number } = JSON.parse(
-      JSON.stringify(webhook.payload)
-    )
-    templateWebhookPlayload(payloadTemplated, message)
-    let body = undefined
-
-    switch (webhook.payloadType) {
-      case 'param':
-        method = method ?? 'GET'
-        const urlTmp = new URL(url)
-        for (const [k, v] of Object.entries(payloadTemplated)) {
-          urlTmp.searchParams.append(k, v.toString())
-        }
-        url = urlTmp.toString()
-        break
-      case 'json':
-        method = method ?? 'POST'
-        if (headers.get('content-type') === null) {
-          headers.set('content-type', 'application/json')
-        }
-        body = JSON.stringify(payloadTemplated)
-        break
-      case 'x-www-form-urlencoded':
-        method = method ?? 'POST'
-        if (headers.get('content-type') === null) {
-          headers.set('content-type', 'application/x-www-form-urlencoded')
-        }
-        body = new URLSearchParams(payloadTemplated as any).toString()
-        break
-      default:
-        throw 'Unrecognized payload type: ' + webhook.payloadType
-    }
-
-    console.log(
-      `Webhook finalized parameters: ${method} ${url}, headers ${JSON.stringify(
-        Object.fromEntries(headers.entries())
-      )}, body ${JSON.stringify(body)}`
-    )
-    const resp = await fetchTimeout(url, webhook.timeout ?? 5000, { method, headers, body })
-
-    if (!resp.ok) {
-      console.log(
-        'Error calling webhook server, code: ' + resp.status + ', response: ' + (await resp.text())
-      )
-    } else {
-      console.log('Webhook notification sent successfully, code: ' + resp.status)
-    }
-  } catch (e) {
-    console.log('Error calling webhook server: ' + e)
-  }
-}
-
 // Auxiliary function to format notification and send it via webhook
 const formatAndNotify = async (
   monitor: MonitorTarget,
   isUp: boolean,
   timeIncidentStart: number,
   timeNow: number,
-  reason: string
+  reason: string,
+  runtimeWebhooks?: string
 ) => {
   // Skip notification if monitor is in the skip list
   const skipList = workerConfig.notification?.skipNotificationIds
@@ -176,7 +100,15 @@ const formatAndNotify = async (
     return
   }
 
-  if (workerConfig.notification?.webhook) {
+  let routes: ReturnType<typeof selectNotificationWebhooks> = []
+  try {
+    routes = selectNotificationWebhooks(parseNotificationRoutes(runtimeWebhooks), monitor.id)
+  } catch {
+    console.log('Invalid runtime notification configuration')
+  }
+  const staticWebhook = workerConfig.notification?.webhook
+  const webhooks = [...(Array.isArray(staticWebhook) ? staticWebhook : staticWebhook ? [staticWebhook] : []), ...routes]
+  if (webhooks.length) {
     const notification = formatStatusChangeNotification(
       monitor,
       isUp,
@@ -185,7 +117,7 @@ const formatAndNotify = async (
       reason,
       workerConfig.notification?.timeZone ?? 'Etc/GMT'
     )
-    await webhookNotify(workerConfig.notification.webhook, notification)
+    await webhookNotify(webhooks, notification)
   } else {
     console.log(`Webhook not set, skipping notification for ${monitor.name}`)
   }
