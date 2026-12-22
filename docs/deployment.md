@@ -98,6 +98,21 @@ Test both failure and recovery using a separate test monitor or local simulation
 turning off any existing monitoring service. HTTP success only indicates the provider
 accepted the request, not that the recipient received it.
 
+## Manual notification smoke test
+
+After provisioning the notification secret, open Actions > Test notification delivery
+on main and run the workflow. Enter one existing monitor ID or leave it blank to test
+all configured monitors. For each selected monitor the workflow sends labelled simulated
+outage and recovery messages to the matching runtime webhook routes. It fails if a
+selected monitor has no route or a provider request fails. No credentials are printed.
+
+The workflow runs the same webhook routing and transport code in GitHub Actions, not in
+the scheduled Cloudflare Worker. It neither modifies monitored services nor touches D1,
+incident history or uptime. An HTTP success does not guarantee receipt; check the actual
+email inbox and push client. It does not prove the Worker cron transition logic or the
+deployed secret contents match the GitHub secret. Keep existing monitoring until delivery
+and production monitoring are verified. Do not run the workflow repeatedly without need.
+
 ## Updates
 
 The previous copy-over sync workflow is intentionally disabled in this fork: it would

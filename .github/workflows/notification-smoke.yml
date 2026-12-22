@@ -1,0 +1,34 @@
+name: Test notification delivery
+
+on:
+  workflow_dispatch:
+    inputs:
+      monitor_id:
+        description: 'Monitor ID (blank tests all configured monitors)'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: uptimeflare-notification-smoke
+  cancel-in-progress: false
+
+jobs:
+  smoke-test:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.x
+      - name: Send labelled test outage and recovery notifications
+        run: node deploy/notification-smoke.cjs
+        env:
+          UPTIMEFLARE_NOTIFICATION_WEBHOOKS: ${{ secrets.UPTIMEFLARE_NOTIFICATION_WEBHOOKS }}
+          SMOKE_MONITOR_ID: ${{ inputs.monitor_id }}
