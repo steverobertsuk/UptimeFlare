@@ -1,43 +1,29 @@
 # This is a script to migrate state from KV to D1 database.
 # It reads the state from KV namespace, compacts it, and writes it to D1 database.
-# It also deletes the KV namespace after a successful migration.
+# The source namespace is explicitly selected and never deleted.
 import requests
 import os
 import json
+import re
 
 api_endpoint = f"https://api.cloudflare.com/client/v4/accounts/{os.environ['CLOUDFLARE_ACCOUNT_ID']}"
 headers = {
     "Authorization": f"Bearer {os.environ['CLOUDFLARE_API_TOKEN']}",
 }
 d1_id = os.environ['D1_ID']
-kv_name = "uptimeflare_kv"
-
-# Fetch KV namespace ID
-r = requests.get(
-    api_endpoint + "/storage/kv/namespaces?per_page=1000",
-    headers=headers
-).json()
-
-if not r['success']:
-    print("Error fetching KV namespace info: ", r)
-    exit(1)
-
-kv_id = ''
-for ns in r['result']:
-    if ns['title'] == kv_name:
-        kv_id = ns['id']
-        break
-
-if kv_id == '':
-    print("KV namespace not found. Skipping migration.")
+if os.environ.get("MIGRATE_LEGACY_KV") != "true":
+    print("Legacy migration disabled.")
     exit(0)
-
-print(f"Got KV namespace ID: {kv_id}")
+kv_id = os.environ["LEGACY_KV_NAMESPACE_ID"]
+if not re.fullmatch(r"[a-fA-F0-9]{32}", kv_id):
+    raise ValueError("Invalid legacy KV namespace ID")
+print("Using explicitly configured source KV namespace.")
 
 # Fetch state from KV
 r = requests.post(
     api_endpoint + f"/storage/kv/namespaces/{kv_id}/bulk/get",
     headers=headers,
+    timeout=30,
     json={
         "keys": ["state"]
     }
@@ -65,13 +51,11 @@ compacted_state = {
 }
 compacted_state_str = json.dumps(compacted_state)
 
-print("Original state: ", original_state[:256] + "..." if len(original_state) > 256 else original_state)
-print("Compacted state: ", compacted_state_str[:256] + "..." if len(compacted_state_str) > 256 else compacted_state_str)
-
 # Write compacted state to D1
 r = requests.post(
     api_endpoint + f"/d1/database/{d1_id}/query",
     headers=headers,
+    timeout=30,
     json={
         "sql": "INSERT INTO uptimeflare (key, value) VALUES (?, ?)",
         "params": ["state", compacted_state_str]
@@ -87,12 +71,4 @@ if not r['success']:
         print("Migration failed. Please report this issue at https://github.com/lyc8503/UptimeFlare/issues.")
         exit(1)
 
-print("State migrated to D1 successfully. Trying to delete unused KV namespace...")
-r = requests.delete(
-    api_endpoint + f"/storage/kv/namespaces/{kv_id}",
-    headers=headers
-).json()
-if r['success']:
-    print("KV namespace deleted successfully.")
-else:
-    print("Error deleting KV namespace: ", r)
+print("Migration complete or state already present; source KV namespace retained.")

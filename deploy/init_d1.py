@@ -6,7 +6,7 @@ api_endpoint = f"https://api.cloudflare.com/client/v4/accounts/{os.environ['CLOU
 headers = {
     "Authorization": f"Bearer {os.environ['CLOUDFLARE_API_TOKEN']}",
 }
-d1_name = "uptimeflare_d1"
+d1_name = os.environ["UPTIMEFLARE_D1_NAME"]
 with open('init.sql', 'r') as f:
     init_sql = f.read()
 
@@ -14,6 +14,7 @@ with open('init.sql', 'r') as f:
 r = requests.post(
     api_endpoint + "/d1/database",
     headers=headers,
+    timeout=30,
     json={
         "name": d1_name,
         "primary_location_hint": "wnam"
@@ -37,7 +38,8 @@ else:
 # Fetch D1 database ID
 r = requests.get(
     api_endpoint + "/d1/database?per_page=1000",
-    headers=headers
+    headers=headers,
+    timeout=30
 ).json()
 
 if not r['success']:
@@ -60,6 +62,7 @@ print(f"Got D1 database ID: {d1_id}")
 r = requests.post(
     api_endpoint + f"/d1/database/{d1_id}/query",
     headers=headers,
+    timeout=30,
     json={
         "sql": init_sql,
         "params": []

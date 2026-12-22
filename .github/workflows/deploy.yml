@@ -5,48 +5,53 @@ on:
     branches: ['main']
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: uptimeflare-deploy
+  cancel-in-progress: false
+
 jobs:
   build-and-deploy:
+    if: github.ref == 'refs/heads/main' && vars.DEPLOYMENT_ENABLED == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Setup Terraform
-        uses: hashicorp/setup-terraform@v3
         with:
-          terraform_version: 1.6.4
+          persist-credentials: false
 
-      - name: Use Node.js 22.x
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 22.x
           cache: 'npm'
 
-      # Automatically get an account id via the API Token
-      # if secrets.CLOUDFLARE_ACCOUNT_ID is not set.
-      - name: Fetch Account ID
-        id: fetch_account_id
-        run: |
-          if [[ -n "${{ secrets.CLOUDFLARE_ACCOUNT_ID }}" ]]; then
-            ACCOUNT_ID="${{ secrets.CLOUDFLARE_ACCOUNT_ID }}"
-            echo "Using provided CLOUDFLARE_ACCOUNT_ID from secrets."
-          else
-            ACCOUNT_ID=$(curl -X GET "https://api.cloudflare.com/client/v4/accounts" -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" -H "Content-Type:application/json" | jq ".result[0].id" -r)
-            if [[ "$ACCOUNT_ID" == "null" ]]; then
-              echo "Failed to get an account id, please make sure you have set up CLOUDFLARE_API_TOKEN correctly!"
-              exit 1
-            fi
-          fi
-          echo 'account_id='$ACCOUNT_ID >> $GITHUB_OUTPUT
-
+      - name: Validate deployment settings and generate Wrangler configuration
+        run: node deploy/settings.mjs
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          UPTIMEFLARE_PROJECT_NAME: ${{ vars.UPTIMEFLARE_PROJECT_NAME }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          MIGRATE_LEGACY_KV: ${{ vars.MIGRATE_LEGACY_KV }}
+          LEGACY_KV_NAMESPACE_ID: ${{ vars.LEGACY_KV_NAMESPACE_ID }}
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.6.4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
 
       - name: Install packages
         run: |
-          npm install
-          cd worker
-          npm install
+          npm ci
+          npm ci --prefix worker
+          python -m pip install requests
+
+      - name: Validate monitoring configuration
+        run: |
+          node --test deploy/*.test.mjs deploy/*.test.cjs
+          node deploy/validate-config.cjs --require-monitors
 
       - name: Build worker
         run: |
@@ -54,56 +59,25 @@ jobs:
           npx wrangler deploy src/index.ts --outdir dist --dry-run
 
       - name: Build page
-        run: |
-          npx @cloudflare/next-on-pages
+        run: npx @cloudflare/next-on-pages
 
-      - name: Create D1 database and tables
-        run: |
-          python3 deploy/init_d1.py  # This sets D1_ID in GITHUB_ENV
-
+      - name: Initialise D1 database and tables
+        run: python deploy/init_d1.py
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ steps.fetch_account_id.outputs.account_id }}
 
-      - name: Migrate state from KV (if needed)
-        run: |
-          python3 deploy/migrate_kv.py
+      - name: Migrate explicitly selected legacy KV
+        if: vars.MIGRATE_LEGACY_KV == 'true'
+        run: python deploy/migrate_kv.py
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ steps.fetch_account_id.outputs.account_id }}
-          D1_ID: ${{ env.D1_ID }}
 
       - name: Deploy using Terraform
-        # As we don't save terraform state somewhere, we need to import the existing resources
-        run: |
-          terraform init
-
-          DO_RESP=$(curl "https://api.cloudflare.com/client/v4/accounts/$TF_VAR_CLOUDFLARE_ACCOUNT_ID/workers/durable_objects/namespaces?per_page=1000" \
-            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN")
-
-          if echo "$DO_RESP" | jq -e '.result[] | select(.script == "uptimeflare_worker" and .class == "RemoteChecker")' > /dev/null; then
-            echo "Existing Durable Object namespace found for uptimeflare_worker RemoteChecker. No migration needed."
-          else
-            echo "No existing Durable Object namespace found for uptimeflare_worker RemoteChecker. Need migration."
-            export TF_VAR_enable_do_migration=true
-          fi
-
-          echo "Try importing existing resources..."
-          terraform import cloudflare_d1_database.uptimeflare_d1 "$TF_VAR_CLOUDFLARE_ACCOUNT_ID/$D1_ID"
-          terraform import cloudflare_workers_script.uptimeflare_worker "$TF_VAR_CLOUDFLARE_ACCOUNT_ID/uptimeflare_worker" || echo "WARNING: Worker script import failed, continuing..."
-          terraform import cloudflare_workers_cron_trigger.uptimeflare_worker_cron "$TF_VAR_CLOUDFLARE_ACCOUNT_ID/uptimeflare_worker" || echo "WARNING: Cron trigger import failed, continuing..."
-          terraform import cloudflare_pages_project.uptimeflare "$TF_VAR_CLOUDFLARE_ACCOUNT_ID/uptimeflare" || echo "WARNING: Pages project import failed, continuing..."
-
-          terraform apply -auto-approve -input=false
+        run: bash deploy/apply.sh
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          TF_VAR_CLOUDFLARE_ACCOUNT_ID: ${{ steps.fetch_account_id.outputs.account_id }}
-          D1_ID: ${{ env.D1_ID }}
 
-      # Currently Terraform Cloudflare provider doesn't support direct upload, use wrangler to upload instead.
       - name: Upload pages
-        run: |
-          npx wrangler pages deploy .vercel/output/static --project-name uptimeflare
+        run: npx wrangler pages deploy .vercel/output/static --project-name "$UPTIMEFLARE_PAGES_NAME" --branch main
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ steps.fetch_account_id.outputs.account_id }}
