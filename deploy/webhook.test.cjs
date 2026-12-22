@@ -12,8 +12,8 @@ test('sends independent delivery attempts, templates messages and never logs cre
   })
   const hook = { url: 'https://example.com/private-url', headers: { Authorization: 'Bearer secret-token' },
     payloadType: 'json', payload: { nested: { message: '$MSG' }, recipient: 'private-recipient' } }
-  await webhookNotify([hook, hook, hook], 'service down')
-  await webhookNotify(hook, 'service recovered')
+  assert.equal(await webhookNotify([hook, hook, hook], 'service down'), false)
+  assert.equal(await webhookNotify(hook, 'service recovered'), true)
   assert.equal(calls.length, 4)
   assert.equal(JSON.parse(calls[0].init.body).nested.message, 'service down')
   assert.equal(JSON.parse(calls[3].init.body).nested.message, 'service recovered')

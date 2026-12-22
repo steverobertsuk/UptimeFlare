@@ -12,12 +12,13 @@ function templateWebhookPlayload(payload: any, message: string) {
   }
 }
 
-export async function webhookNotify(webhook: WebhookConfig, message: string) {
+export async function webhookNotify(webhook: WebhookConfig, message: string): Promise<boolean> {
   if (Array.isArray(webhook)) {
+    let succeeded = true
     for (const w of webhook) {
-      await webhookNotify(w, message)
+      if (!(await webhookNotify(w, message))) succeeded = false
     }
-    return
+    return succeeded
   }
 
   console.log('Sending webhook notification')
@@ -67,7 +68,9 @@ export async function webhookNotify(webhook: WebhookConfig, message: string) {
     } else {
       console.log('Webhook notification sent successfully, code: ' + resp.status)
     }
+    return resp.ok
   } catch {
     console.log('Error calling webhook server')
+    return false
   }
 }
