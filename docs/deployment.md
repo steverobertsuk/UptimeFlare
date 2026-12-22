@@ -47,9 +47,56 @@ adopt any existing upstream deployment.
 ## Runtime credentials
 
 Do not add authentication credentials, webhook URLs or tokens to deployed application
-configuration. The deployment token belongs in GitHub Actions secrets. Runtime
-secret-reference support for authenticated monitors and notifications requires a separate
-change; start the pilot with public, unauthenticated HTTP/TCP checks only.
+configuration. The deployment token belongs in GitHub Actions secrets. Authenticated monitors still require separate runtime secret-reference support.
+For notifications, use the Worker-only secret described below.
+
+## Notification routing
+
+Add a GitHub Actions secret named `UPTIMEFLARE_NOTIFICATION_WEBHOOKS` in the private
+deployment repository when ready to enable notifications. Its value is a JSON array.
+Use the following fictitious example as a shape reference only; enter actual credentials
+directly in GitHub, not in source, chat or local tracked files.
+
+```json
+[
+  {
+    "webhook": {
+      "url": "https://example.com/email",
+      "method": "POST",
+      "headers": { "Authorization": "Bearer REPLACE_IN_SECRET" },
+      "payloadType": "json",
+      "payload": { "text": "$MSG" }
+    }
+  },
+  {
+    "monitorIds": ["example-monitor"],
+    "webhook": {
+      "url": "https://example.com/push",
+      "payloadType": "json",
+      "payload": { "text": "$MSG" }
+    }
+  }
+]
+```
+
+Omit monitorIds to deliver to every monitor; otherwise specify existing monitor IDs.
+Webhook URLs must use HTTPS and redirects are not followed. The worker sends on the
+existing incident/recovery notification conditions and respects global notification
+settings. Set the timezone in uptime.config.ts (for example Europe/London), omit gracePeriod
+for immediate notification, and set skipErrorChangeNotification to true to avoid extra
+alerts for changing error reasons.
+
+The deployment validates the secret before deploying and sets it via the Cloudflare
+Worker Secrets API after Terraform. It is not supplied to builds, Terraform state or
+Pages. Terraform is configured to retain secret_text bindings. An omitted GitHub secret
+leaves existing runtime configuration unchanged; explicitly set the secret to the JSON
+array [] and deploy to disable runtime notifications. Legacy static webhooks are not
+disabled by this setting and must not contain credentials.
+
+For local simulation, use the ignored worker/.dev.vars file with fictional credentials.
+Test both failure and recovery using a separate test monitor or local simulation before
+turning off any existing monitoring service. HTTP success only indicates the provider
+accepted the request, not that the recipient received it.
 
 ## Updates
 

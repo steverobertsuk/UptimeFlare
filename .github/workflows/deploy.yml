@@ -53,6 +53,11 @@ jobs:
           node --test deploy/*.test.mjs deploy/*.test.cjs
           node deploy/validate-config.cjs --require-monitors
 
+      - name: Validate runtime notification secret
+        run: node deploy/notification-secret.cjs --check
+        env:
+          UPTIMEFLARE_NOTIFICATION_WEBHOOKS: ${{ secrets.UPTIMEFLARE_NOTIFICATION_WEBHOOKS }}
+
       - name: Build worker
         run: |
           cd worker
@@ -76,6 +81,12 @@ jobs:
         run: bash deploy/apply.sh
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+
+      - name: Apply runtime notification secret
+        run: node deploy/notification-secret.cjs
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          UPTIMEFLARE_NOTIFICATION_WEBHOOKS: ${{ secrets.UPTIMEFLARE_NOTIFICATION_WEBHOOKS }}
 
       - name: Upload pages
         run: npx wrangler pages deploy .vercel/output/static --project-name "$UPTIMEFLARE_PAGES_NAME" --branch main

@@ -41,6 +41,8 @@ resource "cloudflare_workers_script" "uptimeflare_worker" {
   content_sha256      = filesha256("worker/dist/index.js")
   compatibility_date  = "2025-04-02"
   compatibility_flags = ["nodejs_compat"]
+  # Runtime notification credentials are managed through the Worker secrets API.
+  keep_bindings = ["secret_text"]
 
   observability = {
     enabled = true
