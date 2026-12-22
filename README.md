@@ -45,6 +45,8 @@ Some screenshots:
 
 ## ⚡Quickstart / 📄Documentation
 
+For this fork's multi-instance, opt-in deployment setup, see [Independent Cloudflare deployments](docs/deployment.md) before following the upstream guide.
+
 Please refer to [Wiki](https://github.com/lyc8503/UptimeFlare/wiki)
 
 ## 🚀Upgrade existing deployments
