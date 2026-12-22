@@ -1,0 +1,49 @@
+name: Validate UptimeFlare
+
+on:
+  pull_request:
+    branches: ['main']
+  push:
+    branches: ['main']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.x
+          cache: 'npm'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.6.4
+      - name: Install dependencies
+        run: |
+          npm ci
+          npm ci --prefix worker
+      - name: Check deployment code without Cloudflare credentials
+        run: |
+          node --test deploy/*.test.mjs deploy/*.test.cjs
+          node deploy/validate-config.cjs
+          python -m py_compile deploy/init_d1.py deploy/migrate_kv.py
+          bash -n deploy/apply.sh
+      - name: Build worker without deploying
+        run: |
+          cd worker
+          npx wrangler deploy src/index.ts --outdir dist --dry-run
+      - name: Validate Terraform after the worker bundle exists
+        run: |
+          terraform init -backend=false -input=false
+          terraform validate
+      - name: Build page without deploying
+        run: npx @cloudflare/next-on-pages
